@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS report_items (
+ id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+ title VARCHAR(512) NOT NULL,
+ score DECIMAL(12,3) NOT NULL DEFAULT 0,
+ created_utc DATETIME NOT NULL,
+ INDEX report_created (created_utc)
+) CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS weekly_reports (
+ week_start DATE PRIMARY KEY,
+ report_markdown MEDIUMTEXT NOT NULL,
+ stats_json JSON NOT NULL
+) CHARACTER SET utf8mb4;

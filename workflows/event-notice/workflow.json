@@ -1,0 +1,186 @@
+{
+  "name": "Twilio and application events to Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "notify-inbox-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1065bb62-6db2-5088-bddd-df2b3a30b066",
+      "name": "Event inbox",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json.body || {};\nconst messages = new Map([['completed','Task completed'],['failed','Task failed'],['delayed','Task delayed']]);\nlet text = messages.get(body.event);\nif (body.event === 'inbound_sms') {\n  const labels = new Map([['help','Help requested'],['stop','Opt-out requested'],['start','Opt-in requested']]);\n  const label = labels.get(body.intent) || 'New message';\n  text = 'SMS · ' + label + (body.media === true ? ' · media attached' : '');\n}\nreturn [{json:{accepted: Boolean(text), text: text || ''}}];"
+      },
+      "id": "a114c24f-ab1c-5120-9fd6-3faca5c39b89",
+      "name": "Classify without personal data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "decision",
+              "leftValue": "={{ $json.accepted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c67ccf29-2bf9-5f30-98c9-2b367962cb92",
+      "name": "Supported event",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "SET_CHAT_ID",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "b4684a7b-1c93-5947-a14d-1d05f62b872d",
+      "name": "Notify operator",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        740,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\": true}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "757bb427-ba6b-5b5f-8371-88fd970eac61",
+      "name": "Delivered",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        980,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\": false}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "b38a2251-be28-5c91-bce3-8099f0ef00e8",
+      "name": "Unsupported",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        740,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Event inbox": {
+      "main": [
+        [
+          {
+            "node": "Classify without personal data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify without personal data": {
+      "main": [
+        [
+          {
+            "node": "Supported event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supported event": {
+      "main": [
+        [
+          {
+            "node": "Notify operator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unsupported",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify operator": {
+      "main": [
+        [
+          {
+            "node": "Delivered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false
+  }
+}

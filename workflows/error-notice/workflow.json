@@ -1,0 +1,187 @@
+{
+  "name": "Private error alerts for n8n",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "3cd9d55b-5860-5dd5-8f3e-cf16195489ab",
+      "name": "Workflow failure",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const data = $input.first().json;\nconst source = data.execution || data.trigger || {};\nconst classification = data.execution ? 'execution' : data.trigger ? 'trigger' : 'unknown';\nconst id = value => /^\\d{1,18}$/.test(String(value)) ? String(value) : null;\nconst status = Number(source.error?.httpCode ?? source.error?.statusCode ?? source.error?.cause?.statusCode);\nconst httpStatus = Number.isInteger(status) && status >= 400 && status <= 599 ? status : null;\nconst retry = Boolean(data.execution?.retryOf);\nconst executionId = id(data.execution?.id);\nconst message = ['Workflow failure', classification, executionId && ('run ' + executionId),\n  httpStatus && ('HTTP ' + httpStatus), retry && 'retry'].filter(Boolean).join(' · ');\nreturn [{json:{classification,executionId,httpStatus,retry,message,observedAt:new Date().toISOString()}}];"
+      },
+      "id": "f25a110c-550f-5f4e-8c5f-913aab45f150",
+      "name": "Extract error info",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const telegram = false;\nreturn [{json: {telegram, incident:$input.first().json}}];"
+      },
+      "id": "51f46102-4dc9-5c96-a78c-9729e0f636f8",
+      "name": "Select destination",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "decision",
+              "leftValue": "={{ $json.telegram }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ba0c9cde-7142-5672-a8d3-e3a7db255af0",
+      "name": "Use Telegram",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        740,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "SET_CHAT_ID",
+        "text": "={{ $json.incident.message }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "e7b74c46-d22c-5548-8b9e-a42f991a21d0",
+      "name": "Alert chat",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        980,
+        -110
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "timeout": 8000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "url": "https://example.invalid/incidents",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.incident }}"
+      },
+      "id": "f1527946-ea6e-55c7-833f-206c82a97d0c",
+      "name": "Send incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        980,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Workflow failure": {
+      "main": [
+        [
+          {
+            "node": "Extract error info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract error info": {
+      "main": [
+        [
+          {
+            "node": "Select destination",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select destination": {
+      "main": [
+        [
+          {
+            "node": "Use Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Telegram": {
+      "main": [
+        [
+          {
+            "node": "Alert chat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false
+  }
+}

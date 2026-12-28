@@ -1,0 +1,1121 @@
+{
+  "name": "Release slots | Klap to nine social channels",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "f55bb865-9b8c-5edb-8520-c86875fe166e",
+      "name": "Telegram inbox",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const chatId = '';  // Set to your private Telegram chat ID as a string.\nif (!/^\\d+$/.test(chatId)) throw new Error('Set a private Telegram chat ID in Settings');\nconst msg=$json.message;\nif (msg?.chat?.type!=='private' || String(msg.chat.id)!==chatId || String(msg.from?.id)!==chatId) return [];\n\nconst sheetId='',zone='Europe/Paris',publish=false;\nconst accounts={instagram:'',youtube:'',tiktok:'',facebook:'',threads:'',linkedin:'',bluesky:'',pinterest:'',twitter:''};\nconst pageId='',boardId='',linkedinPage='',tiktokAI=null;\nif(!sheetId.trim()) throw new Error('Set sheetId');\nnew Intl.DateTimeFormat('en',{timeZone:zone});\nif(publish&&(!Object.values(accounts).some(Boolean)||(accounts.facebook&&!pageId)||(accounts.pinterest&&!boardId)||(accounts.tiktok&&typeof tiktokAI!=='boolean'))) throw new Error('Verify account, page, board and TikTok settings');\nreturn [{json:{chatId,sheetId,zone,publish,accounts,pageId,boardId,linkedinPage,tiktokAI,text:msg.text||''}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "70cdb421-49f3-5041-8204-278eda8ef0eb",
+      "name": "Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tokens=$json.text.trim().split(/\\s+/);\nconst video=tokens.map(s=>/^https:\\/\\/(?:(?:www\\.|m\\.)?youtube\\.com\\/(?:watch\\?v=|shorts\\/)|youtu\\.be\\/)([\\w-]{11})(?:[?&#]\\S*)?$/i.exec(s)).find(Boolean);\nconst count=Number(tokens.find(x=>/^\\d+$/.test(x)));\nif(!video||!(count>=1&&count<=10)) return [{json:{valid:false}}];\nreturn [{json:{valid:true,url:'https://www.youtube.com/watch?v='+video[1],count}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "2ddd8193-f1d7-5822-87aa-f28694d38536",
+      "name": "Parse video request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2c1e690e-061b-5d79-ae68-2c51c0f9fbfd",
+              "leftValue": "={{ Boolean($json.valid) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "07142563-53a2-5f24-b140-c24b25989b72",
+      "name": "Valid request",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://www.youtube.com/oembed?format=json&url='+encodeURIComponent($json.url) }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "id": "08d421d6-2b0e-581f-a08d-5b4abce24659",
+      "name": "Read YouTube title",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent($('Settings').first().json.sheetId)+'/values/Preferences!A:Z' }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api"
+      },
+      "id": "eb86d1bd-f8b7-54e7-871b-4e1aff3aa492",
+      "name": "Read preferences",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const values=Object.fromEntries(($json.values||[]).map(([key,value])=>[key,value]));\nconst parse=x=>{\n  const m=/^([01]?\\d|2[0-3]):([0-5]\\d)$/.exec(x);\n  if(!m) throw new Error('Use 24-hour HH:mm');\n  return Number(m[1])*60+Number(m[2]);\n};\nconst daily=Number(values['Post per Day']),start=parse(values['Start Time']),end=parse(values['End Time']);\nif(!Number.isInteger(daily)||daily<1||daily>24||end-start<daily) throw new Error('Invalid window or daily count');\nreturn [{json:{daily,start,end,zone:$('Settings').first().json.zone}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "935a51b1-69ad-5d8b-928f-c9beefffafe1",
+      "name": "Publishing window",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.klap.app/v2/tasks/video-to-shorts",
+        "method": "POST",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({source_video_url:$('Parse video request').first().json.url,max_clip_count:$('Parse video request').first().json.count,dimensions:{width:1080,height:1920} }) }}"
+      },
+      "id": "45cc8b8d-bd57-5821-b6a6-b51a4efdc7cd",
+      "name": "Create shorts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "5faac2a1-c261-546a-ae74-21e9ab7d36c4",
+      "name": "Wait for shorts",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.klap.app/v2/tasks/'+encodeURIComponent($('Create shorts').first().json.id) }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "92437abd-f037-596f-a5bd-530f587b063c",
+      "name": "Check shorts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const done=$json.status==='ready'&&Boolean($json.output_id);\nif(!done&&$json.status!=='processing') throw new Error('Klap could not process this video');\n\nif (!done && $runIndex+1 >= 120) throw new Error('shorts timed out. Check provider job before retrying.');\nreturn [{json:{...$json,done}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "4a08081f-80df-53ec-86d9-4f0881ef1a4a",
+      "name": "Inspect shorts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2b147414-a9ba-5dff-a87c-86fdfda96080",
+              "leftValue": "={{ Boolean($json.done) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1ee8338-d60f-5e99-aca7-59dda62a9ed9",
+      "name": "Shorts ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.klap.app/v2/projects/'+encodeURIComponent($json.output_id) }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "adeaab48-f636-5a1e-b80d-b9d2ea49f163",
+      "name": "List clips",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2880,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const clips=$input.all().filter(x=>x.json.id).slice(0,$('Parse video request').first().json.count);\nif(!clips.length) throw new Error('No Klap clips returned');\nreturn clips;",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "21bf8ff4-92be-5d63-8aa5-5006c6a28e7c",
+      "name": "Choose clips",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.klap.app/v2/projects/'+encodeURIComponent($('Inspect shorts').first().json.output_id)+'/'+encodeURIComponent($json.id)+'/exports' }}",
+        "method": "POST",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({resolution:'1080p'}) }}"
+      },
+      "id": "24bbbdda-bb03-5866-aecc-09faa4270465",
+      "name": "Export clips",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const clips=$('Choose clips').all();\nreturn $input.all().map((r,i)=>{\n  const id=r.json.id,project=r.json.project_id||clips[i].json.id;\n  if(!id||!project) throw new Error('Missing export identifier');\n  return {json:{id,project}};\n});",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "81a752c2-00ae-5e22-a686-ccf8a1c6c8d9",
+      "name": "Collect export IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "id": "6c7710a5-0872-54e7-be67-c2de2aaebc96",
+      "name": "Wait for exports",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3840,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.klap.app/v2/projects/'+encodeURIComponent($('Inspect shorts').first().json.output_id)+'/'+encodeURIComponent($json.project)+'/exports/'+encodeURIComponent($json.id) }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "e2adc0b0-2d86-50bb-840a-cd550f17163c",
+      "name": "Check exports",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        4080,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows=$input.all().map(x=>x.json);\nif(rows.some(r=>!['processing','ready'].includes(r.status))) throw new Error('Klap export error');\nconst done=rows.every(r=>r.status==='ready'&&/^https:\\/\\//.test(r.src_url));\nif(!done&&$runIndex>=59) throw new Error('Export timeout');\nreturn [{json:{done,rows}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "9747bd7b-04e2-58ff-a752-e1b38626ad5c",
+      "name": "All exports ready",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "094d2f5d-9b55-5dcb-abb8-3bd9ff31aff4",
+              "leftValue": "={{ Boolean($json.done) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ec56f938-dfcd-527f-9bb4-041103200687",
+      "name": "Batch complete",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4560,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent($('Settings').first().json.sheetId)+'/values/Releases!A:Z' }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api"
+      },
+      "id": "bdbff5c0-345a-5562-8f4e-11e5a03fec04",
+      "name": "Read calendar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        4800,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const {zone,daily,start,end}=$('Publishing window').first().json;\nconst projects=$('Choose clips').all().map(x=>x.json);\nconst exports=$('All exports ready').first().json.rows;\nconst existing=($json.values||[]).slice(1).map(r=>r[0]).filter(Boolean).map(Date.parse);\nif(existing.some(x=>!Number.isFinite(x))) throw new Error('Malformed Releases date');\nconst last=existing.reduce((a,b)=>Math.max(a,b),Date.now());\nconst fmt=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});\nfunction local(t) {\n  const parts=Object.fromEntries(fmt.formatToParts(t).map(x=>[x.type,x.value]));\n  return Date.UTC(+parts.year,+parts.month-1,+parts.day,+parts.hour,+parts.minute);\n}\nconst day=86400000;\nlet midnight=Math.floor(local(last)/day)*day+day;\nconst planned=[];\nfor(let d=0;d<45&&planned.length<projects.length;d++,midnight+=day){\n  for(let k=0;k<daily&&planned.length<projects.length;k++){\n    const step=(end-start)/daily;\n    const offset=Math.floor(Math.random()*Math.min(30,Math.floor(step)));\n    const target=midnight+(Math.floor(start+k*step)+offset)*60000;\n    let utc=target;\n    for(let j=0;j<4;j++) utc+=target-local(utc);\n    if(local(utc)!==target || utc<=(planned.at(-1)?.utc??last)) continue;\n    const p=projects[planned.length],clip=exports.find(x=>x.project_id===p.id)??exports[planned.length];\n    if(!clip?.src_url||(clip.project_id&&clip.project_id!==p.id)) throw new Error('Export does not match clip');\n    const title=String(p.name||$('Read YouTube title').first().json.title);\n    planned.push({utc,scheduledTime:new Date(utc).toISOString(),localTime:new Date(target).toISOString().slice(0,16)+' '+zone,\n      title,clipId:p.id,score:p.virality_score??'',url:clip.src_url,caption:p.publication_captions?.youtube||title,\n      tiktok:p.publication_captions?.tiktok||title});\n  }\n}\nif(planned.length!==projects.length) throw new Error('No valid local slots');\nreturn [{json:{planned}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "c3dff59d-1773-5fb7-8a2f-227268e0332d",
+      "name": "Allocate slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5040,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent($('Settings').first().json.sheetId)+'/values/Releases!A:Z:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS' }}",
+        "method": "POST",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:$json.planned.map(p=>[p.scheduledTime,p.localTime,p.clipId,p.title,p.score,p.url,p.caption,p.tiktok,$('Read YouTube title').first().json.title,$('Settings').first().json.publish?'reserved':'plan'])}) }}"
+      },
+      "id": "a2fca828-63ae-505f-b99e-8d07c599561a",
+      "name": "Reserve times",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        5280,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a79141c9-6404-5007-87f0-d692476dd363",
+              "leftValue": "={{ Boolean($('Settings').first().json.publish) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8f963fb0-61dc-55e0-bef4-880ec441f637",
+      "name": "Live scheduling",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5520,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('Allocate slots').first().json.planned.map(json=>({json}));",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "99612ff0-9d6e-5cd1-ac33-7d51e05c9370",
+      "name": "Clips for upload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://backend.blotato.com/v2/media",
+        "method": "POST",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 6500
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({url:$json.url}) }}"
+      },
+      "id": "1d95f5ba-d193-5c43-9796-d25c31b49722",
+      "name": "Upload to Blotato",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        6000,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg=$('Settings').first().json;\nconst clips=$('Clips for upload').all().map(x=>x.json);\nreturn $input.all().flatMap((r,i)=>{\n  const p=clips[r.pairedItem?.item??i],url=r.json.url;\n  if(!/^https:\\/\\//.test(url)) throw new Error('Upload failed');\n  return Object.entries(cfg.accounts).filter(([,id])=>id).map(([platform,accountId])=>{\n    const target={targetType:platform};\n    if(platform==='instagram') target.mediaType='reel';\n    if(platform==='facebook') target.pageId=cfg.pageId;\n    if(platform==='linkedin'&&cfg.linkedinPage) target.pageId=cfg.linkedinPage;\n    if(platform==='youtube') Object.assign(target,{title:p.title.slice(0,100),privacyStatus:'private',shouldNotifySubscribers:false});\n    if(platform==='pinterest') target.boardId=cfg.boardId;\n    if(platform==='tiktok') Object.assign(target,{privacyLevel:'SELF_ONLY',disabledComments:true,disabledDuet:true,disabledStitch:true,isYourBrand:false,isBrandedContent:false,isAiGenerated:cfg.tiktokAI,autoAddMusic:false});\n    const limit={twitter:240,bluesky:290,threads:480,pinterest:490}[platform]||2000;\n    let text=String(platform==='tiktok'?p.tiktok:p.caption);\n    if(platform==='threads') text=text.replace(/(?:https?:\\/\\/|www\\.)\\S+|\\b[\\w.-]+\\.[a-z]{2,}(?:\\/\\S*)?/gi,'').trim();\n    text=Array.from(text).slice(0,limit).join('');\n    return {json:{clipId:p.clipId,request:{scheduledTime:p.scheduledTime,post:{accountId,content:{text,platform,mediaUrls:[url]},target}}}};\n  });\n});",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "38847b88-c6c5-5a07-b28e-c59c6e81b047",
+      "name": "Build platform requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://backend.blotato.com/v2/posts",
+        "method": "POST",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 6500
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}"
+      },
+      "id": "3ad2956a-de2c-5bbf-847e-d739ac36470d",
+      "name": "Schedule posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        6480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const requests=$('Build platform requests').all();\nconst rows=$input.all().map((r,i)=>{\n  const p=requests[r.pairedItem?.item??i].json;\n  if(!r.json.postSubmissionId) throw new Error('Missing Blotato receipt');\n  return [p.clipId,p.request.post.content.platform,r.json.postSubmissionId,p.request.scheduledTime];\n});\nreturn [{json:{rows}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "240576e4-d7f9-506a-b01b-4e06b214ea41",
+      "name": "Collect receipts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent($('Settings').first().json.sheetId)+'/values/Receipts!A:Z:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS' }}",
+        "method": "POST",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:$json.rows}) }}"
+      },
+      "id": "dbecd73d-1d05-5113-b3b7-64f4285649b0",
+      "name": "Save receipts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        6960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Settings').first().json.chatId }}",
+        "text": "={{ ($('Collect receipts').first().json.rows.length+' submissions accepted. Check Blotato for final publishing status.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "8d9aa4b0-69f8-55f2-a422-fcc6562a341d",
+      "name": "Scheduling summary",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        7200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Settings').first().json.chatId }}",
+        "text": "={{ ('Plan saved. No posts submitted.\\n'+$('Allocate slots').first().json.planned.map(p=>p.localTime).join('\\n')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "41be83cb-7b51-548b-b7dc-e2a4ed22559b",
+      "name": "Plan summary",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5760,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('Collect export IDs').all();",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "6938e8eb-2809-59f6-b360-f78a9d489671",
+      "name": "Recheck same exports",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4800,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Settings').first().json.chatId }}",
+        "text": "={{ ('Send a YouTube watch URL and a clip count from 1 to 10.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "7c29716e-7fad-5150-bc90-0f1195316143",
+      "name": "Usage",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram inbox": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Parse video request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse video request": {
+      "main": [
+        [
+          {
+            "node": "Valid request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid request": {
+      "main": [
+        [
+          {
+            "node": "Read YouTube title",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read YouTube title": {
+      "main": [
+        [
+          {
+            "node": "Read preferences",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read preferences": {
+      "main": [
+        [
+          {
+            "node": "Publishing window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publishing window": {
+      "main": [
+        [
+          {
+            "node": "Create shorts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create shorts": {
+      "main": [
+        [
+          {
+            "node": "Wait for shorts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for shorts": {
+      "main": [
+        [
+          {
+            "node": "Check shorts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check shorts": {
+      "main": [
+        [
+          {
+            "node": "Inspect shorts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inspect shorts": {
+      "main": [
+        [
+          {
+            "node": "Shorts ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shorts ready": {
+      "main": [
+        [
+          {
+            "node": "List clips",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait for shorts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List clips": {
+      "main": [
+        [
+          {
+            "node": "Choose clips",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose clips": {
+      "main": [
+        [
+          {
+            "node": "Export clips",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Export clips": {
+      "main": [
+        [
+          {
+            "node": "Collect export IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect export IDs": {
+      "main": [
+        [
+          {
+            "node": "Wait for exports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for exports": {
+      "main": [
+        [
+          {
+            "node": "Check exports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check exports": {
+      "main": [
+        [
+          {
+            "node": "All exports ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All exports ready": {
+      "main": [
+        [
+          {
+            "node": "Batch complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Batch complete": {
+      "main": [
+        [
+          {
+            "node": "Read calendar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Recheck same exports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read calendar": {
+      "main": [
+        [
+          {
+            "node": "Allocate slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allocate slots": {
+      "main": [
+        [
+          {
+            "node": "Reserve times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserve times": {
+      "main": [
+        [
+          {
+            "node": "Live scheduling",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live scheduling": {
+      "main": [
+        [
+          {
+            "node": "Clips for upload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Plan summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clips for upload": {
+      "main": [
+        [
+          {
+            "node": "Upload to Blotato",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Blotato": {
+      "main": [
+        [
+          {
+            "node": "Build platform requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build platform requests": {
+      "main": [
+        [
+          {
+            "node": "Schedule posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule posts": {
+      "main": [
+        [
+          {
+            "node": "Collect receipts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect receipts": {
+      "main": [
+        [
+          {
+            "node": "Save receipts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save receipts": {
+      "main": [
+        [
+          {
+            "node": "Scheduling summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recheck same exports": {
+      "main": [
+        [
+          {
+            "node": "Wait for exports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false
+  }
+}

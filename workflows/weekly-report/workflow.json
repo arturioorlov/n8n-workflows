@@ -1,0 +1,163 @@
+{
+  "name": "Weekly highlights from MySQL",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "31d3b4ed-51a2-554c-85e7-3f8b606d2962",
+      "name": "Manual run",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 9 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "ee922415-a55f-57be-b340-2bb9798431aa",
+      "name": "Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH dates AS ( \n  SELECT DATE_SUB(UTC_DATE(), INTERVAL WEEKDAY(UTC_DATE()) DAY) AS this_monday \n) \nSELECT DATE_FORMAT(d.this_monday - INTERVAL 7 DAY, '%Y-%m-%d') AS week_start, \n       i.id, i.title, i.score \nFROM dates AS d \nLEFT JOIN report_items AS i \n  ON i.created_utc >= d.this_monday - INTERVAL 7 DAY \n AND i.created_utc < d.this_monday \nORDER BY i.score DESC, i.id ASC LIMIT 20",
+        "options": {}
+      },
+      "id": "1716429c-0f6d-5e17-a514-62b53134ad26",
+      "name": "Fetch",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        260,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst week_start = rows[0]?.week_start;\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(week_start)) throw new Error('Missing UTC week');\nconst items = rows.filter(i => i.id != null);\nconst escapeText = text => String(text ?? '').replace(/\\s+/g, ' ').trim()\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')\n  .replace(/([\\\\*_\\[\\]()`!])/g, '\\\\$1');\nlet md = '# Weekly Report\\n\\n';\nmd += 'Week starting ' + week_start + ' (UTC)\\n\\n';\nmd += 'Top items (last complete week):\\n\\n';\nfor (const it of items) { md += '- [' + it.id + '] ' + escapeText(it.title) + '\\n'; }\nif (!items.length) md += 'No items for this week.\\n';\nreturn [{json:{week_start, report_markdown: md, stats_json: JSON.stringify({count: items.length})}}];"
+      },
+      "id": "37fa12e6-db91-5cc3-8a87-aa21fe801710",
+      "name": "Build report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO weekly_reports (week_start, report_markdown, stats_json) \nVALUES ($1, $2, $3) \nON DUPLICATE KEY UPDATE report_markdown = $2, stats_json = $3",
+        "options": {
+          "queryReplacement": "={{ [$json.week_start, $json.report_markdown, $json.stats_json] }}"
+        }
+      },
+      "id": "fad521ec-0d98-5dd6-9455-5f70de3bb9f2",
+      "name": "Store",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        780,
+        80
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{json: $('Build report').first().json}];"
+      },
+      "id": "a17fdc1f-13c7-522d-9d6e-a0092ee0b0de",
+      "name": "Return saved report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule": {
+      "main": [
+        [
+          {
+            "node": "Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual run": {
+      "main": [
+        [
+          {
+            "node": "Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch": {
+      "main": [
+        [
+          {
+            "node": "Build report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build report": {
+      "main": [
+        [
+          {
+            "node": "Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store": {
+      "main": [
+        [
+          {
+            "node": "Return saved report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false
+  }
+}

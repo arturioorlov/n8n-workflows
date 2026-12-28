@@ -1,0 +1,669 @@
+{
+  "name": "Video queue | Veo, Telegram and Supabase",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "2f77b3dd-37d8-5350-9cd8-8d8dc8d817c2",
+      "name": "Order from parent",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "if($input.all().length!==1) throw new Error('Submit one order at a time');\nconst {orderId,chatId,prompt}=$json;\nif(typeof orderId!=='string'||!/^[\\w-]{1,80}$/.test(orderId) || !/^\\d+$/.test(String(chatId))) throw new Error('Invalid order or private chat');\nif(typeof prompt!=='string'||!prompt.trim()||prompt.length>4000) throw new Error('Invalid video prompt');\nreturn [{json:{orderId,chatId:String(chatId),prompt:prompt.trim()}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "a9b8442b-0e5a-51f4-9821-4f14e6d76631",
+      "name": "Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "tableId": "video_orders",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Settings').first().json.orderId }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "pending"
+            }
+          ]
+        },
+        "dataToSend": "defineBelow",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "submitting"
+            }
+          ]
+        }
+      },
+      "id": "1558921d-00e7-5000-8523-5c785d56a32e",
+      "name": "Claim pending order",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://queue.fal.run/fal-ai/veo3.1",
+        "method": "POST",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({prompt:$('Settings').first().json.prompt,aspect_ratio:'9:16',duration:'8s',generate_audio:false}) }}"
+      },
+      "id": "ae4ae396-4e34-50ae-8e73-d17436000d5c",
+      "name": "Queue video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const id=$json.request_id;\nif(typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('Invalid fal request ID');\nreturn [{json:{id}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "5f52d943-5b6c-5a23-9403-38c2ddb479e2",
+      "name": "Remember video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "tableId": "video_orders",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Settings').first().json.orderId }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "submitting"
+            }
+          ]
+        },
+        "dataToSend": "defineBelow",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "rendering"
+            },
+            {
+              "fieldId": "job_id",
+              "fieldValue": "={{ $json.id }}"
+            }
+          ]
+        }
+      },
+      "id": "c53d5bd3-39cd-55a9-8260-d7d3be5cd006",
+      "name": "Store job ID",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "id": "ac3537cb-2359-5ff3-b2a6-b3ea024934d6",
+      "name": "Wait before poll",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://queue.fal.run/fal-ai/veo3.1/requests/'+$('Remember video').first().json.id+'/status' }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "8cd90fe7-eefe-5e2d-b934-3f06ae63ecb9",
+      "name": "Check video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const state=$json.status;\nconst result=state==='COMPLETED'&&!$json.error?'ready':\n  (['IN_QUEUE','IN_PROGRESS'].includes(state)&&!$json.error?($runIndex>=59?'timeout':'wait'):'failed');\nreturn [{json:{result,attempt:$runIndex+1}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "c3b08093-0052-536d-bd65-c1a39ec63713",
+      "name": "Classify video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "153eca70-d67c-52f1-986a-bd1bca8e9872",
+              "leftValue": "={{ Boolean($json.result!=='wait') }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "06dc460f-ed9d-5729-a0be-e389156b6700",
+      "name": "Terminal status",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e9967fe8-656c-5f10-83aa-92cd43704ec8",
+              "leftValue": "={{ Boolean($json.result==='ready') }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3f55a8b6-7a84-5405-aa33-08952fd6d338",
+      "name": "Render succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://queue.fal.run/fal-ai/veo3.1/requests/'+$('Remember video').first().json.id }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "b6310981-ba87-5d58-a49f-4cfd95e979d1",
+      "name": "Fetch video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const url=$json.video?.url;\nif (typeof url!=='string' || !/^https:\\/\\/(?:[a-z0-9-]+\\.)*fal\\.(?:media|ai|run)\\/\\S+$/i.test(url)) throw new Error('Unexpected fal media URL');\nreturn [{json:{url}}];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "45b4b68e-af52-5810-8995-68b2dbcbfa25",
+      "name": "Validate video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "method": "GET",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "98f85c3b-6e7f-58d5-9ae0-83e20e353c0e",
+      "name": "Download video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendVideo",
+        "chatId": "={{ $('Settings').first().json.chatId }}",
+        "binaryData": true,
+        "additionalFields": {},
+        "binaryPropertyName": "data"
+      },
+      "id": "5909d282-5932-58f6-b13f-bea046eeab43",
+      "name": "Deliver video",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "tableId": "video_orders",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Settings').first().json.orderId }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "rendering"
+            }
+          ]
+        },
+        "dataToSend": "defineBelow",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "delivered"
+            },
+            {
+              "fieldId": "message_id",
+              "fieldValue": "={{ String($json.result?.message_id ?? $json.message_id ?? '') }}"
+            }
+          ]
+        }
+      },
+      "id": "8101e3dd-32c7-58d5-a66c-b2dc6f47e686",
+      "name": "Mark delivered",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        3600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "tableId": "video_orders",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Settings').first().json.orderId }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "rendering"
+            }
+          ]
+        },
+        "dataToSend": "defineBelow",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $json.result }}"
+            }
+          ]
+        }
+      },
+      "id": "80bf3a3f-8328-57cb-b357-ecc4d702f509",
+      "name": "Record failure",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Settings').first().json.chatId }}",
+        "text": "={{ ('Video order '+$('Settings').first().json.orderId+' ended with status '+$json.status+'.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "33e8dbe9-cb8a-52ad-8822-728a8aeb3b5f",
+      "name": "Notify failure",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2880,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "Order from parent": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Claim pending order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim pending order": {
+      "main": [
+        [
+          {
+            "node": "Queue video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue video": {
+      "main": [
+        [
+          {
+            "node": "Remember video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember video": {
+      "main": [
+        [
+          {
+            "node": "Store job ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store job ID": {
+      "main": [
+        [
+          {
+            "node": "Wait before poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait before poll": {
+      "main": [
+        [
+          {
+            "node": "Check video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check video": {
+      "main": [
+        [
+          {
+            "node": "Classify video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify video": {
+      "main": [
+        [
+          {
+            "node": "Terminal status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Terminal status": {
+      "main": [
+        [
+          {
+            "node": "Render succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait before poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render succeeded": {
+      "main": [
+        [
+          {
+            "node": "Fetch video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch video": {
+      "main": [
+        [
+          {
+            "node": "Validate video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate video": {
+      "main": [
+        [
+          {
+            "node": "Download video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download video": {
+      "main": [
+        [
+          {
+            "node": "Deliver video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deliver video": {
+      "main": [
+        [
+          {
+            "node": "Mark delivered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record failure": {
+      "main": [
+        [
+          {
+            "node": "Notify failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false
+  }
+}

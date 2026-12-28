@@ -1,0 +1,334 @@
+{
+  "name": "Public Telegram channel archive to Google Sheets",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "67708ae2-3b61-5665-ace9-844f0b65e77c",
+      "name": "Manual run",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Enter channel handles without @. Only include channels you have permission to archive.\nconst channels = [];\nif (!channels.length) throw new Error('Set channels in Channel settings');\nconst handles = [...new Set(channels.map(s => String(s).trim().toLowerCase()))];\nif (handles.some(h => !/^[a-z][a-z0-9_]{3,31}$/.test(h))) throw new Error('Invalid handle');\nreturn handles.map(channel => ({ json: { channel } }));"
+      },
+      "id": "d4332f57-904e-5d5c-8aa3-77a54948fa3b",
+      "name": "Channel settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "d068a73a-63f2-5298-8f07-a41ce4f46cae",
+      "name": "One channel",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        450,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "timeout": 18000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "url": "={{ 'https://t.me/s/' + $json.channel }}"
+      },
+      "id": "6fd3b1b8-6c39-5bd6-a9d4-9d2925afe912",
+      "name": "Get public preview",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        700,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function stripHtml(html) {\n  if (!html) return \"\";\n  let text = html.replace(/<br\\s*\\/?>/gi, \"\\n\");\n  text = text.replace(/<[^>]+>/g, \"\");\n  text = text.replace(/&amp;/g, \"&\")\n             .replace(/&lt;/g, \"<\")\n             .replace(/&gt;/g, \">\")\n             .replace(/&quot;/g, \"\\\"\")\n             .replace(/&#33;/g, \"!\")\n             .replace(/&nbsp;/g, \" \");\n  return text.trim();\n}\n\nconst htmlContent = $input.first().json.data;\nif (typeof htmlContent !== 'string' || !htmlContent.length) throw new Error('No HTML returned');\nconst channel = $('One channel').first().json.channel;\nconst allPosts = [];\nconst seen = new Set();\nconst parts = htmlContent.split(/<div\\b[^>]*\\bclass=\"[^\"]*\\btgme_widget_message_wrap\\b[^\"]*\"[^>]*>/i).slice(1);\nconst postIdRegex = /data-post=\"([^\"]+)\"/;\nconst authorRegex = /<a class=\"[^\"]*tgme_widget_message_owner_name[^\"]*\"[^>]*>[\\s\\S]*?<span[^>]*>([^<]+)<\\/span>/;\nconst textRegex = /<div class=\"tgme_widget_message_text\\b[^\"]*\"[^>]*>(.*?)<\\/div>/s;\nconst viewsRegex = /<span class=\"tgme_widget_message_views\">([^<]+)<\\/span>/;\nconst dateRegex = /<a class=\"tgme_widget_message_date\"[^>]*href=\"([^\"]+)\"[^>]*>\\s*<time[^>]*datetime=\"([^\"]+)\"[^>]*>([^<]+)<\\/time>/;\nconst thumbnail = tag => tag?.match(/background-image:\\s*url\\(['\"]?(https:\\/\\/[^'\")\\s]+)/i)?.[1] || null;\nfunction count(label) {\n  const m = String(label || '').trim().match(/^([\\d.,]+)\\s*([KM]?)$/i);\n  if (!m) return null;\n  const n = m[2] ? Number(m[1].replace(',','.')) : Number(m[1].replace(/,/g,''));\n  return Number.isFinite(n) ? Math.round(n * ({K:1000,M:1000000}[m[2].toUpperCase()] || 1)) : null;\n}\nfor (const postContent of parts) {\n  const postIdMatch = postContent.match(postIdRegex);\n  const postId = postIdMatch?.[1]?.toLowerCase();\n  if (!postId || !/^[a-z0-9_]+\\/\\d+$/.test(postId) || postId.split('/')[0] !== channel || seen.has(postId)) continue;\n  seen.add(postId);\n  const authorMatch = postContent.match(authorRegex);\n  const textMatch = postContent.match(textRegex);\n  const viewsMatch = postContent.match(viewsRegex);\n  const dateMatch = postContent.match(dateRegex);\n  const photo = postContent.match(/<a\\b[^>]*class=\"[^\"]*\\btgme_widget_message_photo_wrap\\b[^\"]*\"[^>]*>/i)?.[0];\n  const video = postContent.match(/<(?:i|a)\\b[^>]*class=\"[^\"]*\\btgme_widget_message_video_thumb\\b[^\"]*\"[^>]*>/i)?.[0];\n  const postData = {\n    postId,\n    author: authorMatch ? authorMatch[1].trim() : null,\n    text: textMatch ? stripHtml(textMatch[1]) : null,\n    photoThumbUrl: thumbnail(photo),\n    photoPageUrl: photo?.match(/href=\"(https:\\/\\/t\\.me\\/[^\"]+)\"/)?.[1] || null,\n    videoThumbUrl: thumbnail(video),\n    views: count(viewsMatch?.[1]),\n    url: 'https://t.me/' + postId,\n    dateTime: dateMatch ? dateMatch[2] : null,\n    time: dateMatch ? dateMatch[3] : null\n  };\n  allPosts.push(postData);\n}\nif (!allPosts.length) throw new Error('No public posts matched. Check the channel and preview markup');\nreturn [{ json: { postCount: allPosts.length, allPosts } }];"
+      },
+      "id": "ed85be41-d80e-526e-85c8-3f2eae914758",
+      "name": "Parse public posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        950,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "allPosts",
+        "options": {}
+      },
+      "id": "58196de2-92a3-5b2d-8e23-7462c9925316",
+      "name": "Split posts",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "SET_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Posts"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "postId"
+          ],
+          "schema": [
+            {
+              "id": "postId",
+              "displayName": "postId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "author",
+              "displayName": "author",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "photoThumbUrl",
+              "displayName": "photoThumbUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "photoPageUrl",
+              "displayName": "photoPageUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "videoThumbUrl",
+              "displayName": "videoThumbUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "views",
+              "displayName": "views",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "dateTime",
+              "displayName": "dateTime",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "time",
+              "displayName": "time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "id": "be1e7ba7-0e9d-54c3-8e56-6accb053910d",
+      "name": "Upsert by post ID",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1450,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const posts = $input.all().map(i => i.json.postId).filter(Boolean);\nreturn [{json:{posts:posts.length, channels:new Set(posts.map(id=>id.split('/')[0])).size}}];"
+      },
+      "id": "fefad65b-d65b-5f10-ac4a-a30e78cc8d9b",
+      "name": "Sync summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        -120
+      ]
+    }
+  ],
+  "connections": {
+    "Manual run": {
+      "main": [
+        [
+          {
+            "node": "Channel settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Channel settings": {
+      "main": [
+        [
+          {
+            "node": "One channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One channel": {
+      "main": [
+        [
+          {
+            "node": "Sync summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get public preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get public preview": {
+      "main": [
+        [
+          {
+            "node": "Parse public posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse public posts": {
+      "main": [
+        [
+          {
+            "node": "Split posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split posts": {
+      "main": [
+        [
+          {
+            "node": "Upsert by post ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert by post ID": {
+      "main": [
+        [
+          {
+            "node": "One channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false
+  }
+}

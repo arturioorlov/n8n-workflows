@@ -1,0 +1,25 @@
+CREATE TABLE IF NOT EXISTS lab_ideas (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  body VARCHAR(600) NOT NULL,
+  details JSON NOT NULL,
+  UNIQUE KEY unique_idea (body),
+  processed_at DATETIME(6) DEFAULT NULL,
+  KEY pending (processed_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS lab_vectors (
+  idea_id INT UNSIGNED PRIMARY KEY,
+  embedded_text VARCHAR(600) NOT NULL,
+  model_name VARCHAR(100) NOT NULL,
+  embedding JSON NOT NULL,
+  FOREIGN KEY (idea_id) REFERENCES lab_ideas(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS lab_rankings (
+  idea_id INT UNSIGNED PRIMARY KEY,
+  model_name VARCHAR(100) NOT NULL,
+  candidate_count INT UNSIGNED NOT NULL,
+  neighbors JSON NOT NULL,
+  ranked_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6),
+  FOREIGN KEY (idea_id) REFERENCES lab_ideas(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

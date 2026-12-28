@@ -1,0 +1,414 @@
+{
+  "name": "Find neighboring ideas with cached embeddings",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "0a6e74c5-3e56-574a-aa7c-a3003e8e48bc",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 7,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "254d41eb-4584-5895-8237-13951d87394a",
+      "name": "Daily run",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Use 0 to query with the most recent idea, or enter an existing positive ID.\nconst baseId = 0;\nif (!Number.isSafeInteger(baseId) || baseId < 0) throw new Error('Invalid base ID');\nreturn [{ json: { baseId, model: 'text-embedding-3-small' } }];"
+      },
+      "id": "8b959522-8526-5be4-93a5-b07cce0056dc",
+      "name": "Choose base idea",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT i.id, i.body \nFROM (SELECT id, body FROM lab_ideas \n  ORDER BY (id = $1) DESC, id DESC LIMIT 500) AS i \nLEFT JOIN lab_vectors AS v ON v.idea_id = i.id \n  AND BINARY v.embedded_text = BINARY i.body AND v.model_name = $2 \nWHERE v.idea_id IS NULL \nORDER BY i.id",
+        "options": {
+          "queryReplacement": "={{ [$json.baseId, $json.model] }}"
+        }
+      },
+      "id": "be776d4d-024b-56c9-a0e6-90552997c625",
+      "name": "Load pending rows",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        460,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "continue-batch",
+              "leftValue": "={{ $json.id != null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "480910df-e3fb-5278-9763-6054d07334b9",
+      "name": "Missing vectors",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $input.all().map(({ json }) => ({ ...json }));\n// A zero-row CTE may return the MySQL node's generic success marker.\nif (!rows.length || (rows.length === 1 && (Object.keys(rows[0]).length === 0 ||\n    (rows[0].success === true && rows[0].id === undefined)))) return [];\nconst seen = new Set();\nfor (const row of rows) {\n  row.id = Number(row.id);\n  if (!Number.isSafeInteger(row.id) || row.id <= 0 || seen.has(row.id)) throw new Error('Invalid or duplicate ID');\n  if (typeof row.body !== 'string' || !row.body.trim()) throw new Error('A source row has no text');\n  seen.add(row.id);\n}\n\nconst { model } = $('Choose base idea').first(0, 0).json;\nconst batches = [];\nfor (let i = 0; i < rows.length; i += 50) {\n  const batch = rows.slice(i, i + 50);\n  const request = { model, encoding_format: 'float', input: batch.map(row => row.body) };\n  batches.push({ json: { request, rows: batch } });\n}\nreturn batches;"
+      },
+      "id": "185d3efc-5233-5ec5-9bd6-a7222bb1b8ff",
+      "name": "Prepare embeddings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.request }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "73a9614b-7a6a-5e81-8917-8983fcf053a2",
+      "name": "Embed texts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1210,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function attach(rows, response) {\n  if (!Array.isArray(response.data) || response.data.length !== rows.length) {\n    throw new Error('Embedding count does not match the request');\n  }\n  const positions = new Set();\n  const dims = response.data[0]?.embedding?.length;\n  for (const { index, embedding } of response.data) {\n    if (!Number.isInteger(index) || index < 0 || index >= rows.length || positions.has(index)) {\n      throw new Error('Missing or duplicate embedding index');\n    }\n    positions.add(index);\n    if (!Array.isArray(embedding) || !dims || dims > 4096 || embedding.length !== dims ||\n        !embedding.every(v => Number.isFinite(v) && Math.abs(v) <= 1)) {\n      throw new Error('Invalid vector dimensions or values');\n    }\n    if (Math.hypot(...embedding) < 1e-9) throw new Error('Zero-length vector');\n    rows[index].embedding = embedding;\n  }\n  return rows;\n}\n\nconst batches = $('Prepare embeddings').all(0, 0);\nconst responses = $input.all();\nif (responses.length !== batches.length) throw new Error('Embedding batch count mismatch');\nreturn batches.flatMap(({ json: { rows, request } }, i) =>\n  attach(rows, responses[i].json).map(({ id, body, embedding }) => ({\n    json: { id, body_b64: Buffer.from(body, 'utf8').toString('base64'), model: request.model, embedding }\n  }))\n);"
+      },
+      "id": "c421797f-c3bb-5678-a0dc-dd1247c24561",
+      "name": "Match embeddings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO lab_vectors (idea_id, embedded_text, model_name, embedding) \nVALUES ($1, CONVERT(FROM_BASE64($2) USING utf8mb4), $3, CAST($4 AS JSON)) \nON DUPLICATE KEY UPDATE embedded_text = VALUES(embedded_text), \nmodel_name = VALUES(model_name), embedding = VALUES(embedding)",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.body_b64, $json.model, JSON.stringify($json.embedding)] }}",
+          "queryBatching": "transaction"
+        }
+      },
+      "id": "48e7c7e6-5f7d-5f75-8d74-122970d69baa",
+      "name": "Cache embeddings",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        1710,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT i.id AS idea_id, i.body AS idea_text, v.embedding AS embedding_json \nFROM (SELECT id, body FROM lab_ideas \n  ORDER BY (id = $1) DESC, id DESC LIMIT 500) AS i \nLEFT JOIN lab_vectors AS v ON v.idea_id = i.id \n  AND BINARY v.embedded_text = BINARY i.body AND v.model_name = $2 \nORDER BY (i.id = $3) DESC, i.id DESC",
+        "options": {
+          "queryReplacement": "={{ [$('Choose base idea').first().json.baseId, $('Choose base idea').first().json.model, $('Choose base idea').first().json.baseId] }}"
+        }
+      },
+      "id": "b3245db5-b69c-5e94-895e-987e2eabca1c",
+      "name": "Load candidates",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        1960,
+        180
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { baseId } = $('Choose base idea').first(0, 0).json;\nconst rows = $input.all();\nif (baseId && Number(rows[0]?.json.idea_id) !== baseId) throw new Error('Base idea not found');\nconst seen = new Set();\nlet dims;\nreturn rows.map(({ json: row }) => {\n  const idea_id = Number(row.idea_id);\n  if (!Number.isSafeInteger(idea_id) || idea_id <= 0 || seen.has(idea_id)) throw new Error('Invalid or duplicate idea');\n  seen.add(idea_id);\n  const embedding = typeof row.embedding_json === 'string' ? JSON.parse(row.embedding_json) : row.embedding_json;\n  if (!Array.isArray(embedding) || !embedding.length || embedding.length > 4096 ||\n      (dims && dims !== embedding.length) || !embedding.every(v => Number.isFinite(v) && Math.abs(v) <= 1) ||\n      Math.hypot(...embedding) < 1e-9) throw new Error('Missing or invalid vector. Refresh the cache');\n  dims = embedding.length;\n  return { json: { idea_id, text: row.idea_text, embedding } };\n});"
+      },
+      "id": "b1c8c862-34e5-50ce-9265-d09b5e9f7dcf",
+      "name": "Decode cached vectors",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const itemsAll = $input.all();\nif (!itemsAll.length) return [];\nconst base = itemsAll[0].json;\nconst baseEmbedding = base.embedding;\nconst baseIdeaId = base.idea_id;\n\nfunction cosineSimilarity(a, b) {\n  let dot = 0;\n  let normA = 0;\n  let normB = 0;\n\n  for (let i = 0; i < a.length; i++) {\n    dot += a[i] * b[i];\n    normA += a[i] * a[i];\n    normB += b[i] * b[i];\n  }\n\n  normA = Math.sqrt(normA);\n  normB = Math.sqrt(normB);\n\n  if (normA === 0 || normB === 0) return 0;\n\n  return dot / (normA * normB);\n}\n\nlet neighbours = itemsAll.map(item => {\n  const row = item.json;\n\n  return {\n    neighbour_id: row.idea_id,\n    similarity: cosineSimilarity(baseEmbedding, row.embedding),\n  };\n});\nneighbours = neighbours.filter(n => n.neighbour_id !== baseIdeaId);\nneighbours.sort((a, b) => b.similarity - a.similarity);\n\nconst topN = neighbours.slice(0, 20);\nreturn [{ json: { idea_id: baseIdeaId, candidate_count: itemsAll.length - 1, neighbors: topN } }];"
+      },
+      "id": "29b2c2bd-2f9c-558e-9de4-f477ef5150c4",
+      "name": "Rank top neighbors",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2480,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO lab_rankings (idea_id, model_name, candidate_count, neighbors) \nVALUES ($1, $2, $3, CAST($4 AS JSON)) \nON DUPLICATE KEY UPDATE model_name = VALUES(model_name), \ncandidate_count = VALUES(candidate_count), neighbors = VALUES(neighbors), ranked_at = CURRENT_TIMESTAMP(6)",
+        "options": {
+          "queryReplacement": "={{ [$json.idea_id, $('Choose base idea').first().json.model, $json.candidate_count, JSON.stringify($json.neighbors)] }}"
+        }
+      },
+      "id": "920ec5dd-f0d9-5ca8-8307-504246fe58c7",
+      "name": "Save ranking",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        2740,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const report = $('Rank top neighbors').first(0, 0).json;\nconst ideas = $('Decode cached vectors').all(0, 0);\nconst texts = new Map(ideas.map(({ json }) => [json.idea_id, json.text]));\nreturn [{ json: { ...report, text: texts.get(report.idea_id),\n  neighbors: report.neighbors.map((n, i) => ({ rank: i + 1, ...n, text: texts.get(n.neighbour_id) })) } }];"
+      },
+      "id": "9c288922-cc59-5980-8247-effc8f9fa26a",
+      "name": "Show matches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3000,
+        180
+      ]
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Choose base idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily run": {
+      "main": [
+        [
+          {
+            "node": "Choose base idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose base idea": {
+      "main": [
+        [
+          {
+            "node": "Load pending rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load pending rows": {
+      "main": [
+        [
+          {
+            "node": "Missing vectors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Missing vectors": {
+      "main": [
+        [
+          {
+            "node": "Prepare embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare embeddings": {
+      "main": [
+        [
+          {
+            "node": "Embed texts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed texts": {
+      "main": [
+        [
+          {
+            "node": "Match embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match embeddings": {
+      "main": [
+        [
+          {
+            "node": "Cache embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cache embeddings": {
+      "main": [
+        [
+          {
+            "node": "Load candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load candidates": {
+      "main": [
+        [
+          {
+            "node": "Decode cached vectors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decode cached vectors": {
+      "main": [
+        [
+          {
+            "node": "Rank top neighbors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rank top neighbors": {
+      "main": [
+        [
+          {
+            "node": "Save ranking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save ranking": {
+      "main": [
+        [
+          {
+            "node": "Show matches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false
+  }
+}
